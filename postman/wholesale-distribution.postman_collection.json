@@ -1,0 +1,145 @@
+{
+  "info": {
+    "name": "Wholesale Distribution API",
+    "description": "Procurement -> storage -> sales API for the wholesale distribution task.\n\nFlow: purchase products from a provider into a batch (stored in a warehouse), optionally refund part of a batch back to the provider, list what is on hand, sell to clients with automatic FIFO batch assignment, then read the storage and per-batch profit reports.\n\nSet the `base_url` collection variable (defaults to the Herd host `http://task-1.test`). The POST requests save the created `batch_id` / `storage_id` / `order_id` into collection variables so the GET requests can be run straight after.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://task-1.test", "type": "string" },
+    { "key": "provider_id", "value": "1", "type": "string" },
+    { "key": "storage_id", "value": "1", "type": "string" },
+    { "key": "client_id", "value": "1", "type": "string" },
+    { "key": "batch_id", "value": "1", "type": "string" },
+    { "key": "batch_item_id", "value": "1", "type": "string" },
+    { "key": "product_id", "value": "1", "type": "string" },
+    { "key": "order_id", "value": "1", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "1. Purchase products (into storage)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 201) {",
+              "    const data = pm.response.json().data;",
+              "    pm.collectionVariables.set('batch_id', data.id);",
+              "    pm.collectionVariables.set('storage_id', data.storage_id);",
+              "    if (data.items && data.items.length) {",
+              "        pm.collectionVariables.set('batch_item_id', data.items[0].id);",
+              "        pm.collectionVariables.set('product_id', data.items[0].product_id);",
+              "    }",
+              "    pm.test('batch created', () => pm.expect(data.id).to.be.a('number'));",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "url": { "raw": "{{base_url}}/api/purchases", "host": ["{{base_url}}"], "path": ["api", "purchases"] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"provider_id\": {{provider_id}},\n    \"storage_id\": {{storage_id}},\n    \"purchased_at\": \"2026-06-01\",\n    \"items\": [\n        { \"product_id\": {{product_id}}, \"quantity\": 100, \"purchase_price\": 12.00, \"sale_price\": 18.00 },\n        { \"product_id\": 2, \"quantity\": 80, \"purchase_price\": 11.00, \"sale_price\": 17.00 }\n    ]\n}"
+        },
+        "description": "Buy a group of products from a provider as one batch and add the quantities to a storage. Every product's category tree must resolve to the given provider, otherwise a 422 is returned."
+      }
+    },
+    {
+      "name": "2. Refund a batch (back to provider)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/batches/{{batch_id}}/refunds",
+          "host": ["{{base_url}}"],
+          "path": ["api", "batches", "{{batch_id}}", "refunds"]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"reason\": \"damaged in transit\",\n    \"items\": [\n        { \"batch_item_id\": {{batch_item_id}}, \"quantity\": 10 }\n    ]\n}"
+        },
+        "description": "Refund part (or all) of a batch. Each line removes its quantity from the live stock ledger and records the money returned (quantity x purchase price). You cannot refund more units than are currently in stock."
+      }
+    },
+    {
+      "name": "3. Available products",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "url": {
+          "raw": "{{base_url}}/api/products/available",
+          "host": ["{{base_url}}"],
+          "path": ["api", "products", "available"]
+        },
+        "description": "List products that currently have stock, with id, name, category, FIFO sale price (the price the next sale would use) and the total quantity available across storages."
+      }
+    },
+    {
+      "name": "4. Create order (FIFO batch assignment)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 201) {",
+              "    const data = pm.response.json().data;",
+              "    pm.collectionVariables.set('order_id', data.id);",
+              "    pm.test('order created', () => pm.expect(data.id).to.be.a('number'));",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "url": { "raw": "{{base_url}}/api/orders", "host": ["{{base_url}}"], "path": ["api", "orders"] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"client_id\": {{client_id}},\n    \"items\": [\n        { \"product_id\": {{product_id}}, \"quantity\": 120 }\n    ]\n}"
+        },
+        "description": "Create a client order. Each requested product is drawn from the oldest available batches first (FIFO); a single line may be served from several batches. Totals (cost / revenue / profit) are computed from the batches actually consumed. Returns 422 if there is not enough stock."
+      }
+    },
+    {
+      "name": "5. Storage report (remaining by date)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "url": {
+          "raw": "{{base_url}}/api/reports/storage/{{storage_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["api", "reports", "storage", "{{storage_id}}"]
+        },
+        "description": "Remaining quantities still held in storage, grouped by the purchase date of the batch the goods came from. Drop the trailing storage id (GET /api/reports/storage) to report across every warehouse."
+      }
+    },
+    {
+      "name": "6. Batch profit",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "url": {
+          "raw": "{{base_url}}/api/batches/{{batch_id}}/profit",
+          "host": ["{{base_url}}"],
+          "path": ["api", "batches", "{{batch_id}}", "profit"]
+        },
+        "description": "Profit breakdown for a batch: gross purchase cost, refunded amount, net purchase cost, units sold, revenue, cost of goods sold and the realised profit on what has sold so far."
+      }
+    }
+  ]
+}
